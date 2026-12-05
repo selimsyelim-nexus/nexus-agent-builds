@@ -1,0 +1,40 @@
+name: agent-build
+run-name: build ${{ inputs.job }}
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "job id, project lives in builds/<job>/"
+        required: true
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate job id
+        run: |
+          [[ "${{ inputs.job }}" =~ ^[a-z0-9-]{6,40}$ ]] || { echo "bad job id"; exit 1; }
+          test -d "builds/${{ inputs.job }}" || { echo "no project"; exit 1; }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.7" }
+      - name: Build debug APK
+        working-directory: builds/${{ inputs.job }}
+        run: gradle --no-daemon assembleDebug 2>&1 | tee build.log
+      - name: Publish APK as release asset
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          APK=$(find builds/${{ inputs.job }} -name '*-debug.apk' | head -1)
+          test -n "$APK" || { echo "no apk"; exit 1; }
+          cp "$APK" app-${{ inputs.job }}.apk
+          gh release create "agent-${{ inputs.job }}" "app-${{ inputs.job }}.apk" \
+            --title "agent build ${{ inputs.job }}" --notes "Built by NEXUS AI agent mode"
+      - name: Upload log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: build-log, path: "builds/${{ inputs.job }}/build.log" }
